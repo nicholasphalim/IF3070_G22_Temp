@@ -25,66 +25,147 @@ SEED = 42
 class FootballPreprocessor:
     def __init__(self, log_cols=None):
         self.log_cols = log_cols or ["nilai_pasar", "gaji", "klausul_pelepasan"]
+        self.gk_cols = [
+            "kiper_menyelam",
+            "kiper_menangkap",
+            "kiper_menendang",
+            "kiper_posisi",
+            "kiper_refleks",
+        ]
         self.num_cols_ = []
         self.cat_cols_ = []
+        self.nan_cols_ = []
         self.num_medians_ = {}
         self.cat_modes_ = {}
         self.cat_categories_ = {}
         self.scaler_ = StandardScaler()
+        self.final_scaler_ = StandardScaler()
         self.feature_names_ = []
 
-    def fit(self, df):
-        feature_df = df.drop(columns=[c for c in ["id", "target"] if c in df.columns])
-        self.cat_cols_ = [
-            col for col in feature_df.columns
-            if feature_df[col].dtype == "object" or str(feature_df[col].dtype) == "category"
+    def _prepare_features(self, df, fit=False):
+        feature_df = df.drop(columns=[c for c in ["id", "target"] if c in df.columns]).copy()
+        if fit:
+            self.cat_cols_ = [
+                col for col in feature_df.columns
+                if not pd.api.types.is_numeric_dtype(feature_df[col])
+            ]
+            self.num_cols_ = [col for col in feature_df.columns if col not in self.cat_cols_]
+            self.nan_cols_ = [col for col in feature_df.columns if feature_df[col].isna().any()]
+            self.num_medians_ = {}
+            self.cat_modes_ = {}
+            self.cat_categories_ = {}
+
+        missing_parts = [
+            feature_df[col].isna().to_numpy(dtype=np.float64).reshape(-1, 1)
+            for col in self.nan_cols_
         ]
-        self.num_cols_ = [col for col in feature_df.columns if col not in self.cat_cols_]
 
-        num_data = feature_df[self.num_cols_].apply(pd.to_numeric, errors="coerce")
+        num_df = feature_df[self.num_cols_].apply(pd.to_numeric, errors="coerce")
         for col in self.num_cols_:
-            median_val = float(num_data[col].median())
-            self.num_medians_[col] = 0.0 if np.isnan(median_val) else median_val
-            num_data[col] = num_data[col].fillna(self.num_medians_[col])
-            if col in self.log_cols:
-                num_data[col] = np.log1p(np.maximum(num_data[col].to_numpy(dtype=np.float64), 0.0))
+            if fit:
+                median_val = float(num_df[col].median())
+                self.num_medians_[col] = 0.0 if np.isnan(median_val) else median_val
+            num_df[col] = num_df[col].fillna(self.num_medians_[col])
 
-        self.scaler_.fit(num_data.to_numpy(dtype=np.float64))
+        present_gk_cols = [c for c in self.gk_cols if c in num_df.columns]
+        gk_mean = (
+            num_df[present_gk_cols].mean(axis=1).to_numpy(dtype=np.float64)
+            if present_gk_cols
+            else np.zeros(len(num_df), dtype=np.float64)
+        )
+        is_gk = (gk_mean > 35.0).astype(np.float64)
 
-        self.feature_names_ = list(self.num_cols_)
+        if "posisi_utama" in feature_df.columns and present_gk_cols:
+            pos_series = feature_df["posisi_utama"].astype("object").copy()
+            pos_series = pos_series.where(~(pos_series.isna() & (is_gk == 1.0)), "Kiper")
+            feature_df["posisi_utama"] = pos_series
+
+        num_work = num_df.copy()
+        for col in self.log_cols:
+            if col in num_work.columns:
+                num_work[col] = np.log1p(np.maximum(num_work[col].to_numpy(dtype=np.float64), 0.0))
+
+        extra_num = []
+        extra_names = []
+        if present_gk_cols:
+            extra_num.append(gk_mean.reshape(-1, 1))
+            extra_names.append("gk_mean")
+        if "potensi" in num_work.columns and "usia" in num_work.columns:
+            extra_num.append((num_work["potensi"] - num_work["usia"]).to_numpy(dtype=np.float64).reshape(-1, 1))
+            extra_names.append("potensi_minus_usia")
+        if "potensi" in num_work.columns and "reaksi" in num_work.columns:
+            extra_num.append((num_work["potensi"] * num_work["reaksi"]).to_numpy(dtype=np.float64).reshape(-1, 1))
+            extra_names.append("potensi_x_reaksi")
+        for sq_col in ["usia", "nilai_pasar", "gaji", "klausul_pelepasan"]:
+            if sq_col in num_work.columns:
+                extra_num.append((num_work[sq_col] ** 2).to_numpy(dtype=np.float64).reshape(-1, 1))
+                extra_names.append(f"{sq_col}_sq")
+
+        X_num_raw = num_work.to_numpy(dtype=np.float64)
+        if extra_num:
+            X_num_raw = np.hstack([X_num_raw] + extra_num)
+
+        if fit:
+            self.scaler_.fit(X_num_raw)
+        X_num = self.scaler_.transform(X_num_raw)
+
+        cat_parts = []
+        cat_names = []
+        pos_oh = None
+        pos_labels = []
         for col in self.cat_cols_:
             series = feature_df[col].astype("object")
-            mode_series = series.dropna().mode()
-            mode_val = str(mode_series.iloc[0]) if len(mode_series) > 0 else "Unknown"
-            self.cat_modes_[col] = mode_val
-            filled = series.fillna(mode_val).astype(str)
-            categories = sorted(filled.unique().tolist())
-            self.cat_categories_[col] = categories[1:] if len(categories) > 1 else []
-            for cat in self.cat_categories_[col]:
-                self.feature_names_.append(f"{col}_{cat}")
-        return self
-
-    def transform(self, df):
-        num_data = df[self.num_cols_].apply(pd.to_numeric, errors="coerce").copy()
-        for col in self.num_cols_:
-            num_data[col] = num_data[col].fillna(self.num_medians_[col])
-            if col in self.log_cols:
-                num_data[col] = np.log1p(np.maximum(num_data[col].to_numpy(dtype=np.float64), 0.0))
-
-        X_num = self.scaler_.transform(num_data.to_numpy(dtype=np.float64))
-        parts = [X_num]
-
-        for col in self.cat_cols_:
-            filled = df[col].astype("object").fillna(self.cat_modes_[col]).astype(str).to_numpy()
+            if fit:
+                mode_series = series.dropna().mode()
+                mode_val = str(mode_series.iloc[0]) if len(mode_series) > 0 else "Unknown"
+                self.cat_modes_[col] = mode_val
+                filled = series.fillna(mode_val).astype(str)
+                categories = sorted(filled.unique().tolist())
+                self.cat_categories_[col] = categories[1:] if len(categories) > 1 else []
+            filled = series.fillna(self.cat_modes_[col]).astype(str).to_numpy()
             cats = self.cat_categories_[col]
             if cats:
                 encoded = np.column_stack([(filled == cat).astype(np.float64) for cat in cats])
-                parts.append(encoded)
+                cat_parts.append(encoded)
+                for cat in cats:
+                    cat_names.append(f"{col}_{cat}")
+                if col == "posisi_utama":
+                    pos_oh = encoded
+                    pos_labels = ["base"] + list(cats)
 
-        return np.hstack(parts)
+        parts = [X_num] + cat_parts + missing_parts
+        inter_names = []
+        if pos_oh is not None:
+            pos_all = np.hstack([(1.0 - pos_oh.sum(axis=1, keepdims=True)), pos_oh])
+            base_num_std = X_num[:, : len(self.num_cols_)]
+            for j, pos_label in enumerate(pos_labels):
+                parts.append(base_num_std * pos_all[:, j : j + 1])
+                for col in self.num_cols_:
+                    inter_names.append(f"{col}_x_pos_{pos_label}")
+
+        if fit:
+            self.feature_names_ = (
+                list(self.num_cols_)
+                + extra_names
+                + cat_names
+                + [f"{col}_isnan" for col in self.nan_cols_]
+                + inter_names
+            )
+
+        X_all = np.hstack(parts)
+        if fit:
+            self.final_scaler_.fit(X_all)
+        return self.final_scaler_.transform(X_all)
+
+    def fit(self, df):
+        self._prepare_features(df, fit=True)
+        return self
+
+    def transform(self, df):
+        return self._prepare_features(df, fit=False)
 
     def fit_transform(self, df):
-        return self.fit(df).transform(df)
+        return self._prepare_features(df, fit=True)
 
 
 def evaluate_predictions(y_true, y_pred):
@@ -129,7 +210,7 @@ def save_diagnostic_plots(y_true, y_pred_scratch, y_pred_sklearn, model_label, o
     return plot_path
 
 
-def run_pipeline(data_dir, output_dir, l2_alpha=1.0, l1_alpha=0.05):
+def run_pipeline(data_dir, output_dir, l2_alpha=10.0, l1_alpha=0.1):
     np.random.seed(SEED)
     os.makedirs(output_dir, exist_ok=True)
 
@@ -151,18 +232,20 @@ def run_pipeline(data_dir, output_dir, l2_alpha=1.0, l1_alpha=0.05):
 
     scratch_models = {
         "Scratch OLS (Batch GD)": LinearRegression(
-            learning_rate=0.05,
-            n_iters=3000,
+            learning_rate=0.02,
+            n_iters=2000,
             method="batch",
             regularization=None,
+            tol=1e-7,
             random_state=SEED,
         ),
         "Scratch OLS (Mini-Batch GD)": LinearRegression(
-            learning_rate=0.01,
-            n_iters=300,
+            learning_rate=0.005,
+            n_iters=150,
             method="mini_batch",
-            batch_size=64,
+            batch_size=256,
             regularization=None,
+            tol=1e-7,
             random_state=SEED,
         ),
         "Scratch OLS (Normal Equation)": LinearRegression(
@@ -171,19 +254,21 @@ def run_pipeline(data_dir, output_dir, l2_alpha=1.0, l1_alpha=0.05):
             random_state=SEED,
         ),
         f"Scratch Ridge L2 (alpha={l2_alpha})": LinearRegression(
-            learning_rate=0.05,
-            n_iters=3000,
+            learning_rate=0.02,
+            n_iters=2000,
             method="batch",
             regularization="l2",
             alpha=l2_alpha,
+            tol=1e-7,
             random_state=SEED,
         ),
         f"Scratch Lasso L1 (alpha={l1_alpha})": LinearRegression(
-            learning_rate=0.05,
-            n_iters=3000,
+            learning_rate=0.02,
+            n_iters=2000,
             method="batch",
             regularization="l1",
             alpha=l1_alpha,
+            tol=1e-7,
             random_state=SEED,
         ),
     }
@@ -191,7 +276,7 @@ def run_pipeline(data_dir, output_dir, l2_alpha=1.0, l1_alpha=0.05):
     sklearn_models = {
         "Sklearn LinearRegression": SklearnLinearRegression(),
         f"Sklearn Ridge (alpha={l2_alpha})": Ridge(alpha=l2_alpha, random_state=SEED),
-        f"Sklearn Lasso (alpha={l1_alpha})": Lasso(alpha=l1_alpha, max_iter=5000, random_state=SEED),
+        f"Sklearn Lasso (alpha={l1_alpha})": Lasso(alpha=l1_alpha, max_iter=1000, tol=1e-3, random_state=SEED),
     }
 
     results = []
@@ -270,7 +355,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", default=DEFAULT_DATA_DIR)
     parser.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR)
-    parser.add_argument("--l2-alpha", type=float, default=1.0)
-    parser.add_argument("--l1-alpha", type=float, default=0.05)
+    parser.add_argument("--l2-alpha", type=float, default=10.0)
+    parser.add_argument("--l1-alpha", type=float, default=0.1)
     args = parser.parse_args()
     run_pipeline(args.data_dir, args.output_dir, l2_alpha=args.l2_alpha, l1_alpha=args.l1_alpha)

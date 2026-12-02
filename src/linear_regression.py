@@ -113,7 +113,13 @@ class LinearRegression:
 
             self.intercept_ = self.intercept_ - self.learning_rate * grad_b
 
-            loss = self._compute_loss(X, y)
+            mse_term = 0.5 * np.mean(error ** 2)
+            if self.regularization == "l2":
+                loss = float(mse_term + (self.alpha / (2.0 * n_samples)) * np.sum(self.coef_ ** 2))
+            elif self.regularization == "l1":
+                loss = float(mse_term + self.alpha * np.sum(np.abs(self.coef_)))
+            else:
+                loss = float(mse_term)
             self.loss_history_.append(loss)
             if abs(prev_loss - loss) < self.tol:
                 break
