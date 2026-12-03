@@ -1,116 +1,53 @@
 import argparse
 import importlib
 import os
-import re
 
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt  
-import numpy as np  
-import pandas as pd  
+import matplotlib.pyplot as plt 
+import numpy as np 
+import pandas as pd 
 from sklearn.model_selection import train_test_split  
 
-from sklearn_models import (CLASSIFICATION, DEFAULT_SCORING, METRICS, REGRESSION,  
-                            describe_linear, detect_task, evaluate, load_model, make_specs,
-                            predict_test, save_model, scratch_features, split_columns,
-                            timed_fit, tune)
+from preprocessing import Preprocessing  
+from sklearn_models import (CLASSIFICATION, DEFAULT_SCORING, METRICS, describe_linear,
+                            detect_task, evaluate, load_model, make_specs, predict_test, save_model,
+                            scratch_features, timed_fit, tune)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATASETS = ["data phising", "data bola"]
+OUTPUT_DIR = os.path.join(ROOT, "output", "sklearn")  
+DATASETS = {"data phising": "phishing", "data bola": "bola"} 
+CLASS_LABELS = ["aman", "phishing"]
 
-OUT_NAMES = {"data phising": "phishing", "data bola": "bola"}
-CLASS_LABELS = {"data phising": ["aman", "phishing"]}
-
-C45_SCRATCH_PARAMS = {"min_branch": 2, "confidence": 0.25}
-
-SCRATCH_EXTRA = {
+_KNN = {"k": "sklearn:n_neighbors", "metric": "sklearn:metric", "weights": "sklearn:weights"}
+_GD = {"learning_rate": 0.02, "n_iters": 20000, "method": "batch", "tol": 1e-10}
+SCRATCH = {
     CLASSIFICATION: [
-        ("Logistic Regression", "logistic_regression", "LogisticRegression", {}),
-        ("KNN", "knn", "KNN", {}),
-        ("Naive Bayes", None, "NaiveBayesScratch", {"jumlah_bin": "sklearn", "alpha": 1}),
+        ("KNN", "knn", "KNN", dict(_KNN, task="classification")),
+        ("Naive Bayes", None, "NaiveBayesScratch", {"jumlah_bin": "sklearn:jumlah_bin", "alpha": 1}),
     ],
-    REGRESSION: [
-        ("Linear Regression", "linear_regression", "LinearRegression",
-         {"learning_rate": 0.02, "n_iters": 20000, "method": "batch", "tol": 1e-10}),
-        ("Ridge (L2)", "linear_regression", "LinearRegression",
-         {"learning_rate": 0.02, "n_iters": 20000, "method": "batch", "tol": 1e-10,
-          "regularization": "l2", "alpha": "sklearn"}),
-        ("Lasso (L1)", "linear_regression", "LinearRegression",
-         {"learning_rate": 0.02, "n_iters": 20000, "method": "batch", "tol": 1e-10,
-          "regularization": "l1", "alpha": "sklearn"}),
-        ("KNN", "knn", "KNNRegressor", {}),
+    "regression": [  # alpha LinearRegression (Fredo) setara dengan alpha Ridge/Lasso sklearn
+        ("Linear Regression", "linear_regression", "LinearRegression", dict(_GD)),
+        ("Ridge (L2)", "linear_regression", "LinearRegression", dict(_GD, regularization="l2", alpha="sklearn:alpha")),
+        ("Lasso (L1)", "linear_regression", "LinearRegression", dict(_GD, regularization="l1", alpha="sklearn:alpha")),
+        ("KNN", "knn", "KNN", dict(_KNN, task="regression")),
     ],
 }
 
 COLORS = {"from scratch": "#257de0", "scikit-learn": "#f47230"}
 TEXT, TEXT2, GRID = "#191919", "#666666", "#e5e5e5"
-METRIC_LABELS = {"f1": "F1-score", "accuracy": "Accuracy", "rmse": "RMSE", "mae": "MAE",
-                 "r2": "R²"}
-
-
-def slug(name):
-    return re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_")
-
-
-# ---------------------------------------------------------------- data
-def load_data(data_dir):
-    train = pd.read_csv(os.path.join(data_dir, "train.csv"))
-    test_path = os.path.join(data_dir, "test.csv")
-    test = pd.read_csv(test_path) if os.path.exists(test_path) else None
-
-    feat_cols = [c for c in train.columns if c not in ("id", "target")]
-    n_before = len(train)
-    train = train.drop_duplicates(subset=feat_cols + ["target"]).reset_index(drop=True)
-    print(f"Cleaning: {n_before - len(train)} baris duplikat dibuang dari train ({len(train)} tersisa)")
-    return train, test, feat_cols
-
-
-def to_object_array(df, cat_cols):
-    out = df.astype(object).to_numpy()
-    for j, c in enumerate(df.columns):
-        if c in cat_cols:
-            out[:, j] = [np.nan if pd.isna(v) else str(v) for v in out[:, j]]
-    return out
-
-
-# ---------------------------------------------------------- from scratch
-def scratch_dtl_models(best_params, cat_idx, task):
-    models = {}
-    if task != CLASSIFICATION:
-        print("[lewati] DTL from scratch: hanya untuk klasifikasi")
-        return models
-    try:
-        from decision_tree import DecisionTree
-        p = best_params.get("CART", {})
-        models["CART"] = DecisionTree(max_depth=p.get("clf__max_depth"),
-                                      min_samples_leaf=p.get("clf__min_samples_leaf", 1),
-                                      categorical_features=cat_idx)
-    except ImportError as e:
-        print(f"[lewati] CART from scratch: {e}")
-    try:
-        from id3 import ID3Tree
-        p = best_params.get("ID3", {})
-        models["ID3"] = ID3Tree(max_depth=p.get("clf__max_depth"),
-                                min_samples_leaf=p.get("clf__min_samples_leaf", 1),
-                                categorical_features=cat_idx)
-    except ImportError as e:
-        print(f"[lewati] ID3 from scratch: {e}")
-    try:
-        from c45 import C45Tree
-        models["C4.5"] = C45Tree(categorical_features=cat_idx, **C45_SCRATCH_PARAMS)
-    except ImportError as e:
-        print(f"[lewati] C4.5 from scratch: {e}")
-    return models
+METRIC_LABELS = {"roc_auc": "ROC-AUC", "f1": "F1-score", "accuracy": "Accuracy", "rmse": "RMSE", "mae": "MAE", "r2": "R²"}
 
 
 class NaiveBayesScratch:
+    """Adapter Diskretisasi + NaiveBayes (Sacha) berantarmuka NumPy."""
+
     def __init__(self, jumlah_bin=10, alpha=1):
         from diskretisasi import Diskretisasi
         from naive_bayes import NaiveBayes
         self.jumlah_bin, self.alpha = jumlah_bin, alpha
-        self.diskretisasi_ = Diskretisasi(jumlah_bin)
-        self.model_ = NaiveBayes(alpha=alpha)
+        self.diskretisasi_, self.model_ = Diskretisasi(jumlah_bin), NaiveBayes(alpha=alpha)
 
     def fit(self, X, y):
         X = np.asarray(X, dtype=float)
@@ -120,44 +57,32 @@ class NaiveBayesScratch:
         return self
 
     def predict_proba(self, X):
-        Xb = self.diskretisasi_.transform(np.asarray(X, dtype=float)).tolist()
-        return np.array(self.model_.predict_proba(Xb))
+        return np.array(self.model_.predict_proba(self.diskretisasi_.transform(np.asarray(X, float)).tolist()))
 
     def predict(self, X):
         return self.classes_[np.argmax(self.predict_proba(X), axis=1)]
 
 
-def _param_from_sklearn(best, key):
-    for k, v in (best or {}).items():
-        if k.endswith(f"__{key}"):
-            return v
-    return None
-
-
-def scratch_extra_models(task, best_params=None):
-    models = {}
-    for name, module, cls, kwargs in SCRATCH_EXTRA[task]:
-        kwargs = dict(kwargs)
-        best = (best_params or {}).get(name, {})
-        for key, val in list(kwargs.items()):
-            if val == "sklearn":  
-                found = _param_from_sklearn(best, key)
-                if found is None:
-                    kwargs.pop(key) 
-                else:
-                    kwargs[key] = found
-        try:
-            factory = globals()[cls] if module is None else getattr(importlib.import_module(module), cls)
-            models[name] = factory(**kwargs)
-        except (ImportError, AttributeError, KeyError) as e:
-            where = f"{module}.{cls}" if module else f"{cls} ({e})"
-            print(f"[lewati] {name} from scratch: {where} belum tersedia di src/")
-        except TypeError as e:  
-            print(f"[lewati] {name} from scratch: argumen konstruktor tidak cocok ({e})")
+def scratch_models(task, best_params):
+    """Model from scratch dengan hyperparameter dari tuning sklearn (CART + SCRATCH)."""
+    from decision_tree import DecisionTree, DecisionTreeRegressor
+    p = best_params["CART"]
+    models = {"CART": (DecisionTree if task == CLASSIFICATION else DecisionTreeRegressor)(
+        max_depth=p.get("clf__max_depth"), min_samples_leaf=p.get("clf__min_samples_leaf", 1))}
+    for name, module, cls, kwargs in SCRATCH[task]:
+        kw = {}
+        for key, val in kwargs.items():
+            if isinstance(val, str) and val.startswith("sklearn:"):
+                val = next((v for k, v in best_params[name].items() if k.endswith("__" + val[8:])), None)
+                if val is None:
+                    continue
+            kw[key] = val
+        factory = globals()[cls] if module is None else getattr(importlib.import_module(module), cls)
+        models[name] = factory(**kw)
     return models
 
 
-# ---------------------------------------------------------------- plot
+# ------------------------------------------------------------------------ plot
 def _style(ax):
     for s in ("top", "right"):
         ax.spines[s].set_visible(False)
@@ -168,262 +93,180 @@ def _style(ax):
     ax.set_axisbelow(True)
 
 
-def plot_comparison(df, metric, title_suffix, path):
+def _grid_axes(n, w, h):
+    cols, rows = min(4, n), int(np.ceil(n / 4))
+    fig, axes = plt.subplots(rows, cols, figsize=(w * cols, h * rows), squeeze=False)
+    for ax in axes.ravel()[n:]:
+        ax.axis("off")
+    return fig, axes.ravel()
+
+
+def _save(fig, path):
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_comparison(df, metric, title, path):
     algos = list(dict.fromkeys(df["algorithm"]))
-    x = np.arange(len(algos))
-    width = 0.38
-    vmax = np.nanmax(df[metric].to_numpy(dtype=float))
-    top = 1.08 if metric in ("f1", "accuracy", "r2") else vmax * 1.15
+    x, width = np.arange(len(algos)), 0.38
+    vals_all = df[metric].to_numpy(dtype=float)
+    top = 1.08 if metric in ("roc_auc", "f1", "accuracy", "r2") else np.nanmax(vals_all) * 1.15
     fig, ax = plt.subplots(figsize=(9, 4.2))
     for k, impl in enumerate(["from scratch", "scikit-learn"]):
         vals = [df.loc[(df.algorithm == a) & (df.implementation == impl), metric] for a in algos]
         vals = [float(v.iloc[0]) if len(v) else np.nan for v in vals]
-        pos = x + (k - 0.5) * (width + 0.02)
-        bars = ax.bar(pos, np.nan_to_num(vals), width, color=COLORS[impl], label=impl)
+        bars = ax.bar(x + (k - 0.5) * (width + 0.02), np.nan_to_num(vals), width, color=COLORS[impl], label=impl)
         for b, v in zip(bars, vals):
-            label = "n/a" if np.isnan(v) else f"{v:.3f}"
             ax.text(b.get_x() + b.get_width() / 2, (0 if np.isnan(v) else max(v, 0)) + top * 0.01,
-                    label, ha="center", va="bottom", fontsize=8, color=TEXT)
+                    "n/a" if np.isnan(v) else f"{v:.3f}", ha="center", va="bottom", fontsize=8, color=TEXT)
     label = METRIC_LABELS.get(metric, metric)
     ax.set_xticks(x, algos)
-    ax.set_ylim(min(0, np.nanmin(df[metric].to_numpy(dtype=float))), top)
+    ax.set_ylim(min(0, np.nanmin(vals_all)), top)
     ax.set_ylabel(label, color=TEXT2)
-    ax.set_title(f"{label} pada data validasi ({title_suffix}): from scratch vs scikit-learn",
-                 color=TEXT, fontsize=11, loc="left")
+    ax.set_title(f"{label} pada data validasi ({title}): from scratch vs scikit-learn", color=TEXT,
+                 fontsize=11, loc="left")
     ax.legend(frameon=False, fontsize=9, loc="upper right", ncol=2, bbox_to_anchor=(1, 1.12))
     _style(ax)
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
+    _save(fig, path)
 
 
-def plot_confusions(results, labels, path):
-    items = [(r["algorithm"], r["implementation"], r["confusion_matrix"]) for r in results]
-    n = len(items)
-    cols = min(4, n)
-    rows = int(np.ceil(n / cols))
-    fig, axes = plt.subplots(rows, cols, figsize=(3.1 * cols, 2.9 * rows), squeeze=False)
-    for ax in axes.ravel()[n:]:
-        ax.axis("off")
-    for ax, (algo, impl, cm) in zip(axes.ravel(), items):
+def plot_confusions(results, path):
+    fig, axes = _grid_axes(len(results), 3.1, 2.9)
+    for ax, r in zip(axes, results):
+        cm = r["confusion_matrix"]
         ax.imshow(cm, cmap="Blues", vmin=0)
-        thr = cm.max() / 2
         for i in range(2):
             for j in range(2):
                 ax.text(j, i, int(cm[i, j]), ha="center", va="center", fontsize=11,
-                        color="white" if cm[i, j] > thr else TEXT)
-        ax.set_xticks([0, 1], labels, fontsize=8)
-        ax.set_yticks([0, 1], labels, fontsize=8)
+                        color="white" if cm[i, j] > cm.max() / 2 else TEXT)
+        ax.set_xticks([0, 1], CLASS_LABELS, fontsize=8)
+        ax.set_yticks([0, 1], CLASS_LABELS, fontsize=8)
         ax.set_xlabel("prediksi", fontsize=8, color=TEXT2)
         ax.set_ylabel("aktual", fontsize=8, color=TEXT2)
-        ax.set_title(f"{algo}\n({impl})", fontsize=9, color=TEXT)
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
+        ax.set_title(f"{r['algorithm']}\n({r['implementation']})", fontsize=9, color=TEXT)
+    _save(fig, path)
 
 
-def plot_pred_vs_actual(results, y_true, path):
-    n = len(results)
-    cols = min(4, n)
-    rows = int(np.ceil(n / cols))
-    fig, axes = plt.subplots(rows, cols, figsize=(3.2 * cols, 3.1 * rows), squeeze=False)
-    for ax in axes.ravel()[n:]:
-        ax.axis("off")
-    lo, hi = float(np.min(y_true)), float(np.max(y_true))
-    for ax, r in zip(axes.ravel(), results):
-        ax.scatter(y_true, r["y_pred"], s=5, alpha=0.35, color=COLORS[r["implementation"]],
-                   linewidths=0)
-        ax.plot([lo, hi], [lo, hi], color=TEXT2, linewidth=1)
-        ax.set_xlim(lo - 1, hi + 1)
-        ax.set_ylim(lo - 1, hi + 1)
-        ax.set_xlabel("aktual", fontsize=8, color=TEXT2)
-        ax.set_ylabel("prediksi", fontsize=8, color=TEXT2)
-        ax.set_title(f"{r['algorithm']} ({r['implementation']})\nRMSE={r['rmse']:.3f}",
-                     fontsize=9, color=TEXT)
+def plot_regression(results, y_true, path, residual=False):
+    fig, axes = _grid_axes(len(results), 3.2, 3.1)
+    y_true = np.asarray(y_true, dtype=float)
+    lo, hi = y_true.min(), y_true.max()
+    lim = max(np.abs(y_true - r["y_pred"]).max() for r in results) * 1.05
+    for ax, r in zip(axes, results):
+        yv = y_true - r["y_pred"] if residual else r["y_pred"]
+        xv = r["y_pred"] if residual else y_true
+        ax.scatter(xv, yv, s=5, alpha=0.35, color=COLORS[r["implementation"]], linewidths=0)
+        if residual:
+            ax.axhline(0, color=TEXT2, linewidth=1)
+            ax.set_ylim(-lim, lim)
+        else:
+            ax.plot([lo, hi], [lo, hi], color=TEXT2, linewidth=1)
+            ax.set_xlim(lo - 1, hi + 1)
+            ax.set_ylim(lo - 1, hi + 1)
+        ax.set_xlabel("prediksi" if residual else "aktual", fontsize=8, color=TEXT2)
+        ax.set_ylabel("residual" if residual else "prediksi", fontsize=8, color=TEXT2)
+        metric = f"MAE={r['mae']:.3f}" if residual else f"RMSE={r['rmse']:.3f}"
+        ax.set_title(f"{r['algorithm']} ({r['implementation']})\n{metric}", fontsize=9, color=TEXT)
         _style(ax)
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
+    _save(fig, path)
 
 
-def plot_residuals(results, y_true, path):
-    n = len(results)
-    cols = min(4, n)
-    rows = int(np.ceil(n / cols))
-    fig, axes = plt.subplots(rows, cols, figsize=(3.2 * cols, 3.1 * rows), squeeze=False)
-    for ax in axes.ravel()[n:]:
-        ax.axis("off")
-    res_all = [np.asarray(y_true, dtype=float) - r["y_pred"] for r in results]
-    lim = float(np.max(np.abs(np.concatenate(res_all)))) * 1.05
-    for ax, r, res in zip(axes.ravel(), results, res_all):
-        ax.scatter(r["y_pred"], res, s=5, alpha=0.35, color=COLORS[r["implementation"]],
-                   linewidths=0)
-        ax.axhline(0, color=TEXT2, linewidth=1)
-        ax.set_ylim(-lim, lim)
-        ax.set_xlabel("prediksi", fontsize=8, color=TEXT2)
-        ax.set_ylabel("residual", fontsize=8, color=TEXT2)
-        ax.set_title(f"{r['algorithm']} ({r['implementation']})\nMAE={r['mae']:.3f}",
-                     fontsize=9, color=TEXT)
-        _style(ax)
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
+# ------------------------------------------------------------------------- run
+def run_dataset(folder, cv=5, no_scratch=False, scoring=None, pca=None):
+    dataset = DATASETS[folder]
+    out_dir = os.path.join(OUTPUT_DIR, dataset + (f"_pca{int(pca * 100)}" if pca else ""))
+    for sub in ("models", "plots"):
+        os.makedirs(os.path.join(out_dir, sub), exist_ok=True)
 
-
-# ---------------------------------------------------------------- run
-def run_dataset(data_name, cv=5, task=None, no_scratch=False, scoring=None):
-    out_dir = os.path.join(ROOT, "output", OUT_NAMES.get(data_name, slug(data_name)))
-    model_dir = os.path.join(out_dir, "models")
-    plot_dir = os.path.join(out_dir, "plots")
-    os.makedirs(model_dir, exist_ok=True)
-    os.makedirs(plot_dir, exist_ok=True)
-
-    print(f"\n################ {data_name} ################")
-    train, test, feat_cols = load_data(os.path.join(ROOT, data_name))
-    X = train[feat_cols]
-    y = train["target"].to_numpy()
-    task = task or detect_task(y)
-    if task == CLASSIFICATION:
-        y = y.astype(int)
+    print(f"\n################ {folder} ################")
+    train = Preprocessing.hapus_duplikat(pd.read_csv(os.path.join(ROOT, folder, "train.csv"), dtype={"id": str}))
+    test = pd.read_csv(os.path.join(ROOT, folder, "test.csv"), dtype={"id": str})
+    feat_cols = [c for c in train.columns if c not in ("id", "target")]
+    X, y = train[feat_cols], train["target"].to_numpy()
+    task = detect_task(y)
+    y = y.astype(int) if task == CLASSIFICATION else y.astype(float)
     scoring = scoring or DEFAULT_SCORING[task]
-    metric_cols = METRICS[task]
-    main_metric = "f1" if task == CLASSIFICATION else "rmse"
-    num_cols, cat_cols = split_columns(X)
-    print(f"Tugas: {task} (scoring tuning = {scoring})")
-    print(f"Fitur numerik ({len(num_cols)}), fitur kategorikal ({len(cat_cols)}): {cat_cols}")
+    main_metric = "roc_auc" if task == CLASSIFICATION else "rmse"
+    print(f"Tugas: {task} | scoring tuning = {scoring} | preprocessing utama" + (f" + PCA {pca:.0%}" if pca else ""))
 
-    X_tr, X_va, y_tr, y_va = train_test_split(
-        X, y, test_size=0.2, random_state=42,
-        stratify=y if task == CLASSIFICATION else None)
+    X_tr, X_va, y_tr, y_va = train_test_split(X, y, test_size=0.2, random_state=42,
+                                              stratify=y if task == CLASSIFICATION else None)
+    results, best_params, sk_models, specs = [], {}, {}, make_specs(task)
 
-    results, best_params, sk_models = [], {}, {}
-    specs = make_specs(task)
-
-    # ------------------------------------------------------ scikit-learn
-    print(f"\n=== scikit-learn (GridSearchCV {cv}-fold, scoring={scoring}) ===")
+    print(f"\n=== scikit-learn (GridSearchCV {cv}-fold) ===")
     for name, spec in specs.items():
-        search = tune(name, spec, X_tr, y_tr, num_cols, cat_cols, cv=cv, task=task,
-                      scoring=scoring)
-        model = search.best_estimator_
-        params = {k: (type(v).__name__ if k == "clf" else v)
-                  for k, v in search.best_params_.items()}
-        best_params[name] = params
-        sk_models[name] = model
-        m = evaluate(model, X_va, y_va, task=task)
-        linear = ("Logistic Regression", "Linear Regression", "Ridge (L2)", "Lasso (L1)")
-        extra = f" -> {describe_linear(model.named_steps['clf'])}" if name in linear else ""
-        cv_score = abs(search.best_score_)
-        print(f"{name:20s} cv_{scoring.replace('neg_root_mean_squared_error', 'rmse')}={cv_score:.4f} val_{main_metric}={m[main_metric]:.4f} "
-              f"params={params}{extra}")
-        results.append({"algorithm": name, "implementation": "scikit-learn",
-                        "fit_time_s": search.refit_time_, "params": str(params), **m})
-
-        path = os.path.join(model_dir, f"sklearn_{slug(name)}.joblib")
+        search = tune(spec, X_tr, y_tr, task, dataset, cv=cv, scoring=scoring, pca=pca)
+        model = sk_models[name] = search.best_estimator_
+        best_params[name] = search.best_params_
+        m = evaluate(model, X_va, y_va, task)
+        extra = f" -> {describe_linear(model.named_steps['clf'])}" if name in (
+            "Logistic Regression", "Linear Regression", "Ridge (L2)", "Lasso (L1)") else ""
+        print(f"{name:20s} cv={abs(search.best_score_):.4f} val_{main_metric}={m[main_metric]:.4f} "
+              f"params={search.best_params_}{extra}")
+        results.append({"algorithm": name, "implementation": "scikit-learn", "fit_time_s": search.refit_time_,
+                        "params": str(search.best_params_), **m})
+        path = os.path.join(out_dir, "models", f"sklearn_{name.replace(' ', '_').replace('.', '')}.joblib")
         save_model(model, path)
-        reloaded = load_model(path)
-        assert np.allclose(reloaded.predict(X_va), model.predict(X_va)), f"load gagal: {name}"
+        assert np.allclose(load_model(path).predict(X_va), model.predict(X_va)), f"load gagal: {name}"
 
-    # ------------------------------------------------------ from scratch
     if not no_scratch:
-        print("\n=== From scratch (hyperparameter disamakan bila memungkinkan) ===")
-        cat_idx = [feat_cols.index(c) for c in cat_cols]
-        Xr_tr, Xr_va = to_object_array(X_tr, cat_cols), to_object_array(X_va, cat_cols)
-        for name, model in scratch_dtl_models(best_params, cat_idx, task).items():
-            model, fit_time = timed_fit(model, Xr_tr, y_tr)
-            m = evaluate(model, Xr_va, y_va, task=task)
-            params = {k: v for k, v in vars(model).items()
-                      if k in ("max_depth", "min_samples_leaf", "min_branch", "confidence")}
-            print(f"{name:20s} val_{main_metric}={m[main_metric]:.4f} fit={fit_time:.2f}s "
-                  f"params={params}")
-            results.append({"algorithm": name, "implementation": "from scratch",
-                            "fit_time_s": fit_time, "params": str(params), **m})
-
-        for name, model in scratch_extra_models(task, best_params).items():
-            if name not in sk_models:
-                continue
+        print("\n=== From scratch (input dan hyperparameter sama dengan sklearn) ===")
+        for name, model in scratch_models(task, best_params).items():
             Xp_tr = scratch_features(specs[name], sk_models[name], X_tr)
             Xp_va = scratch_features(specs[name], sk_models[name], X_va)
-            try:
-                model, fit_time = timed_fit(model, Xp_tr, y_tr)
-                m = evaluate(model, Xp_va, y_va, task=task)
-            except Exception as e:  # antarmuka kelas teman berbeda
-                print(f"[lewati] {name} from scratch gagal dijalankan: {e}")
-                continue
-            print(f"{name:20s} val_{main_metric}={m[main_metric]:.4f} fit={fit_time:.2f}s")
-            params = {k: v for k, v in vars(model).items()
-                      if k in ("learning_rate", "n_iters", "method", "regularization", "alpha",
-                               "jumlah_bin")}
-            if specs[name].get("select"):
-                params["n_fitur"] = Xp_tr.shape[1]
-            results.append({"algorithm": name, "implementation": "from scratch",
-                            "fit_time_s": fit_time, "params": str(params or "default"), **m})
+            if name == "CART":  
+                Xp_tr, Xp_va = Xp_tr.astype(object), Xp_va.astype(object)
+            model, fit_time = timed_fit(model, Xp_tr, y_tr)
+            m = evaluate(model, Xp_va, y_va, task)
+            params = {k: v for k, v in vars(model).items() if k in (
+                "max_depth", "min_samples_leaf", "k", "metric", "weights", "learning_rate", "n_iters",
+                "regularization", "alpha", "jumlah_bin")}
+            print(f"{name:20s} val_{main_metric}={m[main_metric]:.4f} fit={fit_time:.2f}s params={params}")
+            results.append({"algorithm": name, "implementation": "from scratch", "fit_time_s": fit_time,
+                            "params": str(params), **m})
 
-    # ------------------------------------------------------ simpan hasil
-    order = list(specs.keys())
-    results.sort(key=lambda r: (order.index(r["algorithm"]) if r["algorithm"] in order
-                                else len(order), r["implementation"]))
-    drop = ("confusion_matrix", "y_pred")
-    table = pd.DataFrame([{k: v for k, v in r.items() if k not in drop} for r in results])
+    order = list(specs)
+    results.sort(key=lambda r: (order.index(r["algorithm"]), r["implementation"]))
+    table = pd.DataFrame([{k: v for k, v in r.items() if k not in ("confusion_matrix", "y_pred")} for r in results])
     table.to_csv(os.path.join(out_dir, "sklearn_vs_scratch.csv"), index=False)
+    print(f"\n=== Perbandingan pada data validasi ({folder}) ===")
+    print(table[["algorithm", "implementation"] + METRICS[task] + ["fit_time_s"]]
+          .to_string(index=False, float_format=lambda v: f"{v:.4f}"))
 
-    print(f"\n=== Perbandingan pada data validasi ({data_name}) ===")
-    show = table[["algorithm", "implementation"] + metric_cols + ["fit_time_s"]]
-    print(show.to_string(index=False, float_format=lambda v: f"{v:.4f}"))
-
-    title = OUT_NAMES.get(data_name, data_name)
+    plots = os.path.join(out_dir, "plots")
     if task == CLASSIFICATION:
-        plot_comparison(table, "f1", title, os.path.join(plot_dir, "compare_f1.png"))
-        plot_comparison(table, "accuracy", title, os.path.join(plot_dir, "compare_accuracy.png"))
-        plot_confusions(results, CLASS_LABELS.get(data_name, ["0", "1"]),
-                        os.path.join(plot_dir, "confusion_matrices.png"))
-        plots = "compare_f1.png, compare_accuracy.png, confusion_matrices.png"
+        for metric in ("roc_auc", "f1", "accuracy"):
+            plot_comparison(table, metric, dataset, os.path.join(plots, f"compare_{metric}.png"))
+        plot_confusions(results, os.path.join(plots, "confusion_matrices.png"))
     else:
-        plot_comparison(table, "rmse", title, os.path.join(plot_dir, "compare_rmse.png"))
-        plot_comparison(table, "r2", title, os.path.join(plot_dir, "compare_r2.png"))
-        plot_comparison(table, "mae", title, os.path.join(plot_dir, "compare_mae.png"))
-        plot_pred_vs_actual(results, y_va, os.path.join(plot_dir, "pred_vs_actual.png"))
-        plot_residuals(results, y_va, os.path.join(plot_dir, "residuals.png"))
-        plots = ("compare_rmse.png, compare_r2.png, compare_mae.png, pred_vs_actual.png, "
-                 "residuals.png")
+        for metric in ("rmse", "r2", "mae"):
+            plot_comparison(table, metric, dataset, os.path.join(plots, f"compare_{metric}.png"))
+        plot_regression(results, y_va, os.path.join(plots, "pred_vs_actual.png"))
+        plot_regression(results, y_va, os.path.join(plots, "residuals.png"), residual=True)
 
-    if test is not None:
-        pred = pd.DataFrame({"id": test["id"]})
-        for name, model in sk_models.items():
-            pred[name] = predict_test(model, test[feat_cols], task=task)
-        pred.to_csv(os.path.join(out_dir, "pred_test_sklearn.csv"), index=False)
-
-        sk_table = table[table.implementation == "scikit-learn"]
-        best_idx = (sk_table[main_metric].idxmax() if task == CLASSIFICATION
-                    else sk_table[main_metric].idxmin())
-        best = sk_table.loc[best_idx, "algorithm"]
-        pd.DataFrame({"id": test["id"], "target": pred[best]}).to_csv(
-            os.path.join(out_dir, "submission_sklearn_best.csv"), index=False)
-        print(f"\nModel sklearn terbaik (val {main_metric}): {best}")
-
-    rel = os.path.relpath(out_dir, ROOT).replace(os.sep, "/")
-    print(f"Tabel  : {rel}/sklearn_vs_scratch.csv")
-    print(f"Grafik : {rel}/plots/{{{plots}}}")
-    print(f"Model  : {rel}/models/sklearn_*.joblib")
-    print(f"Test   : {rel}/pred_test_sklearn.csv, {rel}/submission_sklearn_best.csv")
+    pred = pd.DataFrame({"id": test["id"]})
+    for name, model in sk_models.items():
+        pred[name] = predict_test(model, test[feat_cols], task)
+    pred.to_csv(os.path.join(out_dir, "pred_test_sklearn.csv"), index=False)
+    sk = table[table.implementation == "scikit-learn"].set_index("algorithm")[main_metric]
+    best = sk.idxmax() if task == CLASSIFICATION else sk.idxmin()
+    pred[["id", best]].rename(columns={best: "target"}).to_csv(
+        os.path.join(out_dir, "submission_sklearn_best.csv"), index=False)
+    print(f"\nModel sklearn terbaik (val {main_metric}): {best} | hasil di {os.path.relpath(out_dir, ROOT)}/")
     return table
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--data", default="all",
-                        help='folder berisi train.csv dan test.csv, atau "all" untuk '
-                             f"semua dataset ({', '.join(DATASETS)})")
-    parser.add_argument("--task", choices=[CLASSIFICATION, REGRESSION], default=None,
-                        help="paksa jenis tugas (default: deteksi otomatis dari target)")
+    parser.add_argument("--data", default="all", help='"data phising", "data bola", atau "all"')
     parser.add_argument("--cv", type=int, default=5)
-    parser.add_argument("--scoring", default=None,
-                        help="metrik tuning sklearn, mis. roc_auc (default: f1 / RMSE)")
+    parser.add_argument("--scoring", default=None, help="metrik tuning, mis. f1 (default: roc_auc / RMSE)")
+    parser.add_argument("--pca", type=float, default=None, help="tambahkan PCA, mis. 0.95 (default: tanpa PCA)")
     parser.add_argument("--no-scratch", action="store_true", help="hanya jalankan model sklearn")
     args = parser.parse_args()
-
-    names = DATASETS if args.data == "all" else [args.data]
-    for name in names:
-        run_dataset(name, cv=args.cv, task=args.task, no_scratch=args.no_scratch,
+    for folder in (DATASETS if args.data == "all" else [args.data]):
+        run_dataset(folder, cv=args.cv, no_scratch=args.no_scratch, pca=args.pca,
                     scoring=args.scoring if args.data != "all" else None)
 
 
