@@ -1,4 +1,5 @@
 import math
+import pickle
 
 
 def log(p):
@@ -15,8 +16,9 @@ class NaiveBayes:
 
     def fit(self, X, y):
 
+        self.kelas_ = sorted(set(y))
         self.prior_={}
-        for v in set(y):
+        for v in self.kelas_:
             self.prior_[v] = y.count(v) / len(y)
 
         self.likelihood_ = {}
@@ -41,17 +43,47 @@ class NaiveBayes:
     # karena log fungsi naik, dan penjumlahan tidak underflow seperti perkalian banyak peluang kecil.
     # Referensi: Manning, C. D., Raghavan, P., & Schütze, H. (2008). Introduction to Information Retrieval.
     # Cambridge University Press, bab 13.2 (Naive Bayes text classification).
+    def skor_log(self, baris):
+        skor = {}
+        for v in self.prior_:
+            s = log(self.prior_[v])
+            for i, a in enumerate(baris):
+                s += log(self.likelihood_[i][v].get(a, self.cadangan_[i][v]))
+            skor[v] = s
+        return skor
+
     def predict(self, X):
         hasil = []
         for baris in X:
-            skor = {}
-            for v in self.prior_:
-                s = log(self.prior_[v])
-                for i, a in enumerate(baris):
-                    s += log(self.likelihood_[i][v].get(a, self.cadangan_[i][v]))
-                skor[v] = s
+            skor = self.skor_log(baris)
             hasil.append(max(skor, key=skor.get))
         return hasil
+
+    # Peluang posterior P(vj|x) = skor(vj) / jumlah skor semua kelas (normalisasi teorema Bayes).
+    # Dihitung sebagai exp(log skor - log skor terbesar) supaya exp tidak underflow.
+    # Hasil: list baris, tiap baris berisi peluang kelas dengan urutan self.kelas_.
+    def predict_proba(self, X):
+        hasil = []
+        for baris in X:
+            skor = self.skor_log(baris)
+            terbesar = max(skor.values())
+            if terbesar == -math.inf:
+                hasil.append([1 / len(self.kelas_)] * len(self.kelas_))
+                continue
+            e = [math.exp(skor[v] - terbesar) for v in self.kelas_]
+            hasil.append([x / sum(e) for x in e])
+        return hasil
+
+    def save(self, path):
+        with open(path, "wb") as f:
+            pickle.dump(self.__dict__, f)
+
+    @classmethod
+    def load(cls, path):
+        model = cls()
+        with open(path, "rb") as f:
+            model.__dict__.update(pickle.load(f))
+        return model
 
 
 if __name__ == "__main__":
@@ -85,3 +117,15 @@ if __name__ == "__main__":
     lebar.fit(X_lebar, y)
     assert lebar.predict([uji * 200]) == ["no"]
     print("Tes underflow (800 fitur) lolos")
+
+    proba = tanpa_smoothing.predict_proba([uji])[0]
+    assert tanpa_smoothing.kelas_ == ["no", "yes"]
+    assert abs(proba[0] - 0.0206 / (0.0206 + 0.0053)) < 0.01 and abs(sum(proba) - 1) < 1e-12
+    print("Tes predict_proba lolos:", [round(p, 3) for p in proba])
+
+    import os, tempfile
+    path = os.path.join(tempfile.mkdtemp(), "nb.pkl")
+    model.save(path)
+    dimuat = NaiveBayes.load(path)
+    assert dimuat.predict_proba([uji]) == model.predict_proba([uji])
+    print("Tes save/load lolos")
