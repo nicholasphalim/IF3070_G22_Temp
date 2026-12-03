@@ -30,8 +30,8 @@ Naive Bayes (klasifikasi phishing), dari root repo:
 python src/train_naive_bayes.py
 ```
 
-Input: `data phising/phishing_{train,test}_selected.csv`. Output di `output/`: `naive_bayes_tuning.csv`,
-`naive_bayes_validasi.json`, `naive_bayes.pkl`, `submission_naive_bayes.csv`, `naive_bayes_fitur_kelas.png`.
+Input: `data phising/phishing_train_selected.csv`. Output di `output/`: `naive_bayes_tuning.csv`,
+`naive_bayes_validasi.json`, `naive_bayes.pkl`, `naive_bayes_fitur_kelas.png`.
 
 ## Pembagian Tugas
 

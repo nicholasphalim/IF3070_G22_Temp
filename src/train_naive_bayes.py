@@ -5,7 +5,7 @@ Alur:
 2. Tuning jumlah fitur teratas (N) dan jumlah bin diskretisasi dengan 5-fold stratified CV (metrik ROC AUC,
    sama dengan metrik Kaggle).
 3. Validasi hold-out 80/20 dengan parameter terbaik, dibandingkan dengan CategoricalNB scikit-learn.
-4. Latih ulang di seluruh data train, simpan model, lalu buat submission Kaggle (peluang kelas 1).
+4. Latih ulang di seluruh data train, simpan model, lalu muat kembali untuk memastikan hasilnya sama.
 5. Grafik hubungan fitur-kelas: P(bin | kelas) untuk setiap fitur terpilih.
 
 Cara menjalankan (dari root repo):
@@ -122,7 +122,6 @@ def grafik_fitur_kelas(model, kolom, path):
 def main():
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     train = pd.read_csv(os.path.join(DATA_DIR, "phishing_train_selected.csv"), dtype={"id": str})
-    test = pd.read_csv(os.path.join(DATA_DIR, "phishing_test_selected.csv"), dtype={"id": str})
     kolom_semua = [c for c in train.columns if c not in ["id", "target"]]
     X = train[kolom_semua].to_numpy(dtype=float)
     y = train["target"].to_numpy()
@@ -145,15 +144,13 @@ def main():
     model.save(path_model)
 
     dimuat = NaiveBayes.load(path_model)
-    X_test = test[dimuat.kolom_].to_numpy(dtype=float)
-    proba_test = peluang_kelas_1(dimuat, X_test)
-    assert np.array_equal(proba_test, peluang_kelas_1(model, X_test))
-    pd.DataFrame({"id": test["id"], "target": proba_test}).to_csv(
-        os.path.join(OUTPUT_DIR, "submission_naive_bayes.csv"), index=False)
+    X_cek = train[dimuat.kolom_].to_numpy(dtype=float)
+    assert np.array_equal(peluang_kelas_1(dimuat, X_cek), peluang_kelas_1(model, X_cek))
+    print("Model dimuat ulang, prediksi sama")
 
     grafik_fitur_kelas(model, kolom, os.path.join(OUTPUT_DIR, "naive_bayes_fitur_kelas.png"))
     print("Disimpan: naive_bayes_tuning.csv, naive_bayes_validasi.json, naive_bayes.pkl, "
-          "submission_naive_bayes.csv, naive_bayes_fitur_kelas.png")
+          "naive_bayes_fitur_kelas.png")
 
 
 if __name__ == "__main__":
