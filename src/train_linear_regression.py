@@ -22,7 +22,7 @@ DEFAULT_OUTPUT_DIR = os.path.join(ROOT, "output")
 SEED = 42
 
 
-class FootballPreprocessor:
+class BolaPreprocessing:
     def __init__(self, log_cols=None):
         self.log_cols = log_cols or ["nilai_pasar", "gaji", "klausul_pelepasan"]
         self.gk_cols = [
@@ -224,10 +224,10 @@ def run_pipeline(data_dir, output_dir, l2_alpha=10.0, l1_alpha=0.1):
 
     train_split, val_split = train_test_split(train_df, test_size=0.2, random_state=SEED)
 
-    preprocessor = FootballPreprocessor()
-    X_train = preprocessor.fit_transform(train_split)
+    preprocessing = BolaPreprocessing()
+    X_train = preprocessing.fit_transform(train_split)
     y_train = train_split["target"].to_numpy(dtype=np.float64)
-    X_val = preprocessor.transform(val_split)
+    X_val = preprocessing.transform(val_split)
     y_val = val_split["target"].to_numpy(dtype=np.float64)
 
     scratch_models = {
@@ -248,6 +248,14 @@ def run_pipeline(data_dir, output_dir, l2_alpha=10.0, l1_alpha=0.1):
             tol=1e-7,
             random_state=SEED,
         ),
+        "Scratch OLS (Adam)": LinearRegression(
+            learning_rate=0.02,
+            n_iters=1500,
+            method="adam",
+            regularization=None,
+            tol=1e-8,
+            random_state=SEED,
+        ),
         "Scratch OLS (Normal Equation)": LinearRegression(
             method="normal_equation",
             regularization=None,
@@ -260,6 +268,15 @@ def run_pipeline(data_dir, output_dir, l2_alpha=10.0, l1_alpha=0.1):
             regularization="l2",
             alpha=l2_alpha,
             tol=1e-7,
+            random_state=SEED,
+        ),
+        f"Scratch Ridge L2 Adam (alpha={l2_alpha})": LinearRegression(
+            learning_rate=0.02,
+            n_iters=1500,
+            method="adam",
+            regularization="l2",
+            alpha=l2_alpha,
+            tol=1e-8,
             random_state=SEED,
         ),
         f"Scratch Lasso L1 (alpha={l1_alpha})": LinearRegression(
@@ -324,10 +341,10 @@ def run_pipeline(data_dir, output_dir, l2_alpha=10.0, l1_alpha=0.1):
         output_dir,
     )
 
-    full_preprocessor = FootballPreprocessor()
-    X_full = full_preprocessor.fit_transform(train_df)
+    full_preprocessing = BolaPreprocessing()
+    X_full = full_preprocessing.fit_transform(train_df)
     y_full = train_df["target"].to_numpy(dtype=np.float64)
-    X_test = full_preprocessor.transform(test_df)
+    X_test = full_preprocessing.transform(test_df)
 
     final_model = LinearRegression(
         learning_rate=best_model.learning_rate,
@@ -338,6 +355,9 @@ def run_pipeline(data_dir, output_dir, l2_alpha=10.0, l1_alpha=0.1):
         alpha=best_model.alpha,
         tol=best_model.tol,
         random_state=SEED,
+        beta1=best_model.beta1,
+        beta2=best_model.beta2,
+        epsilon=best_model.epsilon,
     )
     final_model.fit(X_full, y_full)
     final_model.save(model_path)

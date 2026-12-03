@@ -47,6 +47,9 @@ class LinearRegression:
         alpha=0.0,
         tol=1e-8,
         random_state=42,
+        beta1=0.9,
+        beta2=0.999,
+        epsilon=1e-8,
     ):
         self.learning_rate = float(learning_rate)
         self.n_iters = int(n_iters)
@@ -56,20 +59,25 @@ class LinearRegression:
         self.alpha = float(alpha)
         self.tol = float(tol)
         self.random_state = random_state
+        self.beta1 = float(beta1)
+        self.beta2 = float(beta2)
+        self.epsilon = float(epsilon)
         self.coef_ = None
         self.intercept_ = 0.0
         self.n_features_ = None
         self.loss_history_ = []
 
-    def _compute_loss(self, X, y):
-        n_samples = X.shape[0]
-        residual = (X @ self.coef_ + self.intercept_) - y
-        mse_term = 0.5 * np.mean(residual ** 2)
+    def _loss_from_error(self, error, n_samples):
+        mse_term = 0.5 * np.mean(error ** 2)
         if self.regularization == "l2":
             return float(mse_term + (self.alpha / (2.0 * n_samples)) * np.sum(self.coef_ ** 2))
         if self.regularization == "l1":
             return float(mse_term + self.alpha * np.sum(np.abs(self.coef_)))
         return float(mse_term)
+
+    def _compute_loss(self, X, y):
+        residual = (X @ self.coef_ + self.intercept_) - y
+        return self._loss_from_error(residual, X.shape[0])
 
     def _soft_threshold(self, weights, threshold):
         return np.sign(weights) * np.maximum(np.abs(weights) - threshold, 0.0)
@@ -113,13 +121,7 @@ class LinearRegression:
 
             self.intercept_ = self.intercept_ - self.learning_rate * grad_b
 
-            mse_term = 0.5 * np.mean(error ** 2)
-            if self.regularization == "l2":
-                loss = float(mse_term + (self.alpha / (2.0 * n_samples)) * np.sum(self.coef_ ** 2))
-            elif self.regularization == "l1":
-                loss = float(mse_term + self.alpha * np.sum(np.abs(self.coef_)))
-            else:
-                loss = float(mse_term)
+            loss = self._loss_from_error(error, n_samples)
             self.loss_history_.append(loss)
             if abs(prev_loss - loss) < self.tol:
                 break
@@ -164,6 +166,55 @@ class LinearRegression:
                 break
             prev_loss = loss
 
+    def _fit_adam(self, X, y):
+        n_samples, n_features = X.shape
+        self.coef_ = np.zeros(n_features, dtype=np.float64)
+        self.intercept_ = float(np.mean(y))
+        self.loss_history_ = []
+        m_w = np.zeros(n_features, dtype=np.float64)
+        v_w = np.zeros(n_features, dtype=np.float64)
+        m_b = 0.0
+        v_b = 0.0
+        prev_loss = np.inf
+
+        for t in range(1, self.n_iters + 1):
+            preds = X @ self.coef_ + self.intercept_
+            error = preds - y
+            grad_w = (X.T @ error) / n_samples
+            grad_b = float(np.mean(error))
+
+            if self.regularization == "l2":
+                grad_w = grad_w + (self.alpha / n_samples) * self.coef_
+
+            m_w = self.beta1 * m_w + (1.0 - self.beta1) * grad_w
+            v_w = self.beta2 * v_w + (1.0 - self.beta2) * (grad_w ** 2)
+            m_b = self.beta1 * m_b + (1.0 - self.beta1) * grad_b
+            v_b = self.beta2 * v_b + (1.0 - self.beta2) * (grad_b ** 2)
+
+            b1_corr = 1.0 - (self.beta1 ** t)
+            b2_corr = 1.0 - (self.beta2 ** t)
+            m_w_hat = m_w / b1_corr
+            v_w_hat = v_w / b2_corr
+            m_b_hat = m_b / b1_corr
+            v_b_hat = v_b / b2_corr
+
+            denom_w = np.sqrt(v_w_hat) + self.epsilon
+            step_w = self.learning_rate * m_w_hat / denom_w
+
+            if self.regularization == "l1":
+                eff_lr = self.learning_rate / denom_w
+                self.coef_ = self._soft_threshold(self.coef_ - step_w, eff_lr * self.alpha)
+            else:
+                self.coef_ = self.coef_ - step_w
+
+            self.intercept_ = self.intercept_ - self.learning_rate * m_b_hat / (np.sqrt(v_b_hat) + self.epsilon)
+
+            loss = self._loss_from_error(error, n_samples)
+            self.loss_history_.append(loss)
+            if abs(prev_loss - loss) < self.tol:
+                break
+            prev_loss = loss
+
     def fit(self, X, y):
         X = np.asarray(X, dtype=np.float64)
         y = np.asarray(y, dtype=np.float64).ravel()
@@ -177,6 +228,8 @@ class LinearRegression:
             self._fit_batch_gd(X, y)
         elif self.method == "mini_batch":
             self._fit_mini_batch_gd(X, y)
+        elif self.method == "adam":
+            self._fit_adam(X, y)
         else:
             raise ValueError(f"Unknown method: {self.method}")
         return self
@@ -200,6 +253,9 @@ class LinearRegression:
             "alpha": self.alpha,
             "tol": self.tol,
             "random_state": self.random_state,
+            "beta1": self.beta1,
+            "beta2": self.beta2,
+            "epsilon": self.epsilon,
             "coef": self.coef_.tolist() if self.coef_ is not None else None,
             "intercept": float(self.intercept_),
             "n_features": self.n_features_,
@@ -221,6 +277,9 @@ class LinearRegression:
             alpha=payload["alpha"],
             tol=payload["tol"],
             random_state=payload["random_state"],
+            beta1=payload.get("beta1", 0.9),
+            beta2=payload.get("beta2", 0.999),
+            epsilon=payload.get("epsilon", 1e-8),
         )
         model.coef_ = np.asarray(payload["coef"], dtype=np.float64) if payload["coef"] is not None else None
         model.intercept_ = float(payload["intercept"])
