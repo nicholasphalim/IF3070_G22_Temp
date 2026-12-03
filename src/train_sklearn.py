@@ -1,25 +1,3 @@
-"""Poin 4: latih algoritma poin 1-3 dengan scikit-learn, bandingkan dengan versi from scratch.
-
-Mendukung dua dataset sekaligus:
-- "data phising" : klasifikasi biner (target 0 = aman, 1 = phishing), metrik utama F1.
-- "data bola"    : regresi (target = rating pemain), metrik utama RMSE.
-Jenis tugas dideteksi otomatis dari kolom target (bisa dipaksa dengan --task).
-
-Alur per dataset:
-1. Data cleaning   : buang baris duplikat pada data train (tanpa melihat kolom id).
-2. Split           : train/validasi 80/20, random_state=42 (stratified untuk klasifikasi).
-3. sklearn         : setiap model = Pipeline(preprocessing + model), di-tuning dengan
-                     GridSearchCV 5-fold pada data train saja.
-4. From scratch    : model anggota lain (bila modulnya ada di src/) dilatih dengan
-                     hyperparameter yang sama dengan model sklearn terbaik bila memungkinkan.
-5. Output          : output/<dataset>/ berisi tabel perbandingan, grafik, model (.joblib),
-                     dan prediksi test (format sample_submission).
-
-Jalankan:
-    python src/train_sklearn.py                          # kedua dataset
-    python src/train_sklearn.py --data "data phising"
-    python src/train_sklearn.py --data "data bola" --no-scratch
-"""
 import argparse
 import importlib
 import os
@@ -28,43 +6,31 @@ import re
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-import pandas as pd  # noqa: E402
-from sklearn.model_selection import train_test_split  # noqa: E402
+import matplotlib.pyplot as plt  
+import numpy as np  
+import pandas as pd  
+from sklearn.model_selection import train_test_split  
 
-from sklearn_models import (CLASSIFICATION, DEFAULT_SCORING, METRICS, REGRESSION,  # noqa: E402
+from sklearn_models import (CLASSIFICATION, DEFAULT_SCORING, METRICS, REGRESSION,  
                             describe_linear, detect_task, evaluate, load_model, make_specs,
-                            predict_test, save_model, split_columns, timed_fit, tune)
+                            predict_test, save_model, scratch_features, split_columns,
+                            timed_fit, tune)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATASETS = ["data phising", "data bola"]
 
-# Nama folder output dan label kelas per dataset
 OUT_NAMES = {"data phising": "phishing", "data bola": "bola"}
 CLASS_LABELS = {"data phising": ["aman", "phishing"]}
 
-# Hyperparameter C4.5 from scratch (pruning-nya berbeda dengan ccp_alpha sklearn, jadi tidak
-# bisa disamakan). Isi dengan parameter terbaik dari output train_c45.py bila sudah ada.
 C45_SCRATCH_PARAMS = {"min_branch": 2, "confidence": 0.25}
 
-# Model from scratch anggota lain (poin 2 dan 3). Sesuaikan nama modul/kelas dengan file di src/.
-# Model ini diberi input yang sudah di-preprocess (imputasi + standarisasi + one-hot) yang
-# sama persis dengan pasangan sklearn-nya. Antarmuka yang diharapkan: fit(X, y) dan predict(X).
-# Jika modul belum ada, model dilewati tanpa error.
 SCRATCH_EXTRA = {
     CLASSIFICATION: [
-        # (nama algoritma, nama modul, nama kelas, kwargs konstruktor)
         ("Logistic Regression", "logistic_regression", "LogisticRegression", {}),
         ("KNN", "knn", "KNN", {}),
-        ("Naive Bayes", "naive_bayes", "NaiveBayes", {}),
+        ("Naive Bayes", None, "NaiveBayesScratch", {"jumlah_bin": "sklearn", "alpha": 1}),
     ],
     REGRESSION: [
-        # Nama algoritma harus sama dengan kunci di make_specs(REGRESSION) agar berpasangan.
-        # Kelas LinearRegression (Fredo) memakai batch gradient descent. alpha="sklearn" berarti
-        # alpha diambil dari hasil tuning sklearn (definisi alpha Fredo setara dengan Ridge/Lasso
-        # sklearn: loss = MSE/2 + alpha/(2n)*||w||^2 untuk L2 dan MSE/2 + alpha*||w||_1 untuk L1).
-        # n_iters besar agar gradient descent konvergen (2000 iterasi belum cukup).
         ("Linear Regression", "linear_regression", "LinearRegression",
          {"learning_rate": 0.02, "n_iters": 20000, "method": "batch", "tol": 1e-10}),
         ("Ridge (L2)", "linear_regression", "LinearRegression",
@@ -77,7 +43,6 @@ SCRATCH_EXTRA = {
     ],
 }
 
-# Warna seri (urutan kategorikal tetap): slot 1 = from scratch, slot 2 = scikit-learn
 COLORS = {"from scratch": "#257de0", "scikit-learn": "#f47230"}
 TEXT, TEXT2, GRID = "#191919", "#666666", "#e5e5e5"
 METRIC_LABELS = {"f1": "F1-score", "accuracy": "Accuracy", "rmse": "RMSE", "mae": "MAE",
@@ -102,7 +67,6 @@ def load_data(data_dir):
 
 
 def to_object_array(df, cat_cols):
-    """Ubah DataFrame ke array object untuk model DTL from scratch (NaN tetap NaN)."""
     out = df.astype(object).to_numpy()
     for j, c in enumerate(df.columns):
         if c in cat_cols:
@@ -112,11 +76,6 @@ def to_object_array(df, cat_cols):
 
 # ---------------------------------------------------------- from scratch
 def scratch_dtl_models(best_params, cat_idx, task):
-    """Bangun model DTL from scratch dengan hyperparameter yang disamakan ke sklearn.
-
-    ID3, C4.5, dan DecisionTree (CART) from scratch dirancang untuk klasifikasi, jadi hanya
-    dipakai pada dataset klasifikasi.
-    """
     models = {}
     if task != CLASSIFICATION:
         print("[lewati] DTL from scratch: hanya untuk klasifikasi")
@@ -145,17 +104,55 @@ def scratch_dtl_models(best_params, cat_idx, task):
     return models
 
 
+class NaiveBayesScratch:
+    def __init__(self, jumlah_bin=10, alpha=1):
+        from diskretisasi import Diskretisasi
+        from naive_bayes import NaiveBayes
+        self.jumlah_bin, self.alpha = jumlah_bin, alpha
+        self.diskretisasi_ = Diskretisasi(jumlah_bin)
+        self.model_ = NaiveBayes(alpha=alpha)
+
+    def fit(self, X, y):
+        X = np.asarray(X, dtype=float)
+        self.diskretisasi_.fit(X)
+        self.model_.fit(self.diskretisasi_.transform(X).tolist(), np.asarray(y).tolist())
+        self.classes_ = np.array(self.model_.kelas_)
+        return self
+
+    def predict_proba(self, X):
+        Xb = self.diskretisasi_.transform(np.asarray(X, dtype=float)).tolist()
+        return np.array(self.model_.predict_proba(Xb))
+
+    def predict(self, X):
+        return self.classes_[np.argmax(self.predict_proba(X), axis=1)]
+
+
+def _param_from_sklearn(best, key):
+    for k, v in (best or {}).items():
+        if k.endswith(f"__{key}"):
+            return v
+    return None
+
+
 def scratch_extra_models(task, best_params=None):
     models = {}
     for name, module, cls, kwargs in SCRATCH_EXTRA[task]:
         kwargs = dict(kwargs)
-        if kwargs.get("alpha") == "sklearn":  # samakan kekuatan regularisasi dengan sklearn
-            kwargs["alpha"] = (best_params or {}).get(name, {}).get("clf__alpha", 1.0)
+        best = (best_params or {}).get(name, {})
+        for key, val in list(kwargs.items()):
+            if val == "sklearn":  
+                found = _param_from_sklearn(best, key)
+                if found is None:
+                    kwargs.pop(key) 
+                else:
+                    kwargs[key] = found
         try:
-            models[name] = getattr(importlib.import_module(module), cls)(**kwargs)
-        except (ImportError, AttributeError):
-            print(f"[lewati] {name} from scratch: {module}.{cls} belum tersedia di src/")
-        except TypeError as e:  # kwargs tidak cocok dengan konstruktor
+            factory = globals()[cls] if module is None else getattr(importlib.import_module(module), cls)
+            models[name] = factory(**kwargs)
+        except (ImportError, AttributeError, KeyError) as e:
+            where = f"{module}.{cls}" if module else f"{cls} ({e})"
+            print(f"[lewati] {name} from scratch: {where} belum tersedia di src/")
+        except TypeError as e:  
             print(f"[lewati] {name} from scratch: argumen konstruktor tidak cocok ({e})")
     return models
 
@@ -226,7 +223,6 @@ def plot_confusions(results, labels, path):
 
 
 def plot_pred_vs_actual(results, y_true, path):
-    """Regresi: scatter prediksi vs aktual per model, garis diagonal = prediksi sempurna."""
     n = len(results)
     cols = min(4, n)
     rows = int(np.ceil(n / cols))
@@ -251,7 +247,6 @@ def plot_pred_vs_actual(results, y_true, path):
 
 
 def plot_residuals(results, y_true, path):
-    """Regresi: residual (aktual - prediksi) vs prediksi; pola acak di sekitar 0 = model sehat."""
     n = len(results)
     cols = min(4, n)
     rows = int(np.ceil(n / cols))
@@ -276,7 +271,7 @@ def plot_residuals(results, y_true, path):
 
 
 # ---------------------------------------------------------------- run
-def run_dataset(data_name, cv=5, task=None, no_scratch=False):
+def run_dataset(data_name, cv=5, task=None, no_scratch=False, scoring=None):
     out_dir = os.path.join(ROOT, "output", OUT_NAMES.get(data_name, slug(data_name)))
     model_dir = os.path.join(out_dir, "models")
     plot_dir = os.path.join(out_dir, "plots")
@@ -290,7 +285,7 @@ def run_dataset(data_name, cv=5, task=None, no_scratch=False):
     task = task or detect_task(y)
     if task == CLASSIFICATION:
         y = y.astype(int)
-    scoring = DEFAULT_SCORING[task]
+    scoring = scoring or DEFAULT_SCORING[task]
     metric_cols = METRICS[task]
     main_metric = "f1" if task == CLASSIFICATION else "rmse"
     num_cols, cat_cols = split_columns(X)
@@ -307,7 +302,8 @@ def run_dataset(data_name, cv=5, task=None, no_scratch=False):
     # ------------------------------------------------------ scikit-learn
     print(f"\n=== scikit-learn (GridSearchCV {cv}-fold, scoring={scoring}) ===")
     for name, spec in specs.items():
-        search = tune(name, spec, X_tr, y_tr, num_cols, cat_cols, cv=cv, task=task)
+        search = tune(name, spec, X_tr, y_tr, num_cols, cat_cols, cv=cv, task=task,
+                      scoring=scoring)
         model = search.best_estimator_
         params = {k: (type(v).__name__ if k == "clf" else v)
                   for k, v in search.best_params_.items()}
@@ -316,8 +312,8 @@ def run_dataset(data_name, cv=5, task=None, no_scratch=False):
         m = evaluate(model, X_va, y_va, task=task)
         linear = ("Logistic Regression", "Linear Regression", "Ridge (L2)", "Lasso (L1)")
         extra = f" -> {describe_linear(model.named_steps['clf'])}" if name in linear else ""
-        cv_score = search.best_score_ if task == CLASSIFICATION else -search.best_score_
-        print(f"{name:20s} cv_{main_metric}={cv_score:.4f} val_{main_metric}={m[main_metric]:.4f} "
+        cv_score = abs(search.best_score_)
+        print(f"{name:20s} cv_{scoring.replace('neg_root_mean_squared_error', 'rmse')}={cv_score:.4f} val_{main_metric}={m[main_metric]:.4f} "
               f"params={params}{extra}")
         results.append({"algorithm": name, "implementation": "scikit-learn",
                         "fit_time_s": search.refit_time_, "params": str(params), **m})
@@ -345,9 +341,8 @@ def run_dataset(data_name, cv=5, task=None, no_scratch=False):
         for name, model in scratch_extra_models(task, best_params).items():
             if name not in sk_models:
                 continue
-            # preprocessing identik dengan pasangan sklearn-nya (sudah di-fit pada X_tr)
-            prep = sk_models[name].named_steps["prep"]
-            Xp_tr, Xp_va = prep.transform(X_tr), prep.transform(X_va)
+            Xp_tr = scratch_features(specs[name], sk_models[name], X_tr)
+            Xp_va = scratch_features(specs[name], sk_models[name], X_va)
             try:
                 model, fit_time = timed_fit(model, Xp_tr, y_tr)
                 m = evaluate(model, Xp_va, y_va, task=task)
@@ -356,7 +351,10 @@ def run_dataset(data_name, cv=5, task=None, no_scratch=False):
                 continue
             print(f"{name:20s} val_{main_metric}={m[main_metric]:.4f} fit={fit_time:.2f}s")
             params = {k: v for k, v in vars(model).items()
-                      if k in ("learning_rate", "n_iters", "method", "regularization", "alpha")}
+                      if k in ("learning_rate", "n_iters", "method", "regularization", "alpha",
+                               "jumlah_bin")}
+            if specs[name].get("select"):
+                params["n_fitur"] = Xp_tr.shape[1]
             results.append({"algorithm": name, "implementation": "from scratch",
                             "fit_time_s": fit_time, "params": str(params or "default"), **m})
 
@@ -388,8 +386,6 @@ def run_dataset(data_name, cv=5, task=None, no_scratch=False):
         plots = ("compare_rmse.png, compare_r2.png, compare_mae.png, pred_vs_actual.png, "
                  "residuals.png")
 
-    # Prediksi test oleh setiap model sklearn (probabilitas kelas 1 untuk klasifikasi, nilai
-    # untuk regresi). Ini hasil run, bukan submisi: bonus Kaggle hanya menerima model from scratch.
     if test is not None:
         pred = pd.DataFrame({"id": test["id"]})
         for name, model in sk_models.items():
@@ -420,12 +416,15 @@ def main():
     parser.add_argument("--task", choices=[CLASSIFICATION, REGRESSION], default=None,
                         help="paksa jenis tugas (default: deteksi otomatis dari target)")
     parser.add_argument("--cv", type=int, default=5)
+    parser.add_argument("--scoring", default=None,
+                        help="metrik tuning sklearn, mis. roc_auc (default: f1 / RMSE)")
     parser.add_argument("--no-scratch", action="store_true", help="hanya jalankan model sklearn")
     args = parser.parse_args()
 
     names = DATASETS if args.data == "all" else [args.data]
     for name in names:
-        run_dataset(name, cv=args.cv, task=args.task, no_scratch=args.no_scratch)
+        run_dataset(name, cv=args.cv, task=args.task, no_scratch=args.no_scratch,
+                    scoring=args.scoring if args.data != "all" else None)
 
 
 if __name__ == "__main__":
