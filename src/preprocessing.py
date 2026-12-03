@@ -1,44 +1,3 @@
-"""
-Preprocessing utama (dipakai bersama oleh semua model) untuk data phishing dan data bola.
-Hanya memakai NumPy dan pandas.
-
-Semua statistik (median, mean, std, kategori, kolom yang dibuang) dihitung dari data train
-lewat fit(), lalu diterapkan ke data apa pun (train, validasi, test) lewat transform().
-Data train dan test tidak pernah digabung.
-
-Tahap (sesuai spesifikasi):
-1. Data Cleaning
-   - data tidak valid  : phishing -> nilai -1 (tidak diketahui) di usia_domain dan
-                         durasi_registrasi_domain dijadikan missing
-                         bola -> level_liga dibulatkan ke 1-4, posisi kosong dengan atribut
-                         kiper tinggi diisi "Kiper", pemain tanpa kontrak (nilai_pasar = 0 dan
-                         gaji = 0) diberi klausul_pelepasan = 0
-   - missing values    : numerik diisi median train, kategori diisi "missing"
-   - duplikat          : dicek di data train (hapus_duplikat), baris test tidak pernah dibuang
-2. Data Transformation
-   - kolom yang sangat miring (skewed) diubah dengan log1p
-   - encoding one-hot untuk kolom kategori (bola)
-   - standarisasi z-score untuk kolom numerik
-   - imbalance: target phishing sudah seimbang, jadi tidak ada resampling
-3. Feature Selection
-   - buang kolom konstan
-   - buang kolom yang hampir identik dengan kolom lain (|korelasi| > 0.99)
-     (batas dibuat ketat karena korelasi tinggi di seluruh data bisa menyesatkan: atribut kiper
-     berkorelasi > 0.95 satu sama lain karena perbedaan kiper vs bukan kiper, padahal di antara
-     kiper sendiri atribut itu berbeda dan sangat menentukan rating)
-   - buang kolom yang hampir tidak berhubungan dengan target (|korelasi dengan target| < 0.01)
-     (batas dibuat kecil supaya aman untuk semua model; korelasi hanya mengukur hubungan linear,
-     jadi fitur yang berguna untuk decision tree bisa ikut terbuang kalau batasnya besar)
-4. Dimensionality Reduction: class PCA tersedia, tapi tidak dipakai di data utama
-   karena hasil validasi lebih buruk (KNN k=11 manhattan distance: phishing AUC 0.9817 -> 0.9672,
-   bola RMSE 1.252 -> 1.639)
-
-Referensi: Slide kuliah IF3070 "Data Preparation" (2026)
-
-Cara menjalankan (dari folder src):
-    python preprocessing.py
-"""
-
 import json
 import os
 
@@ -46,7 +5,6 @@ import numpy as np
 import pandas as pd
 
 BATAS_KORELASI_REDUNDAN = 0.99
-BATAS_KORELASI_TARGET = 0.01
 
 
 class Preprocessing:
@@ -198,11 +156,7 @@ class Preprocessing:
                     else:
                         redundan.add(a)
 
-        # kolom yang hampir tidak berhubungan dengan target
-        tidak_relevan = [i for i in range(len(dipakai))
-                         if i not in redundan and korelasi_target[i] < BATAS_KORELASI_TARGET]
-
-        dibuang = konstan + [dipakai[i] for i in sorted(redundan)] + [dipakai[i] for i in tidak_relevan]
+        dibuang = konstan + [dipakai[i] for i in sorted(redundan)]
         return [nama_kolom[j] for j in sorted(dibuang)]
 
     # ------------------------------------------------------------- save / load
@@ -256,12 +210,6 @@ class PCA:
         nilai_eigen = np.maximum(nilai_eigen[urutan], 0)
         vektor_eigen = vektor_eigen[:, urutan]
 
-        # tanda vektor eigen bisa terbalik (+/-), dibuat konsisten supaya hasil reproducible:
-        # elemen dengan nilai mutlak terbesar dibuat positif
-        for i in range(vektor_eigen.shape[1]):
-            if vektor_eigen[np.argmax(np.abs(vektor_eigen[:, i])), i] < 0:
-                vektor_eigen[:, i] = -vektor_eigen[:, i]
-
         # ambil komponen sampai variansi kumulatif mencapai persen_variansi
         rasio = nilai_eigen / np.sum(nilai_eigen)
         jumlah_komponen = int(np.searchsorted(np.cumsum(rasio), self.persen_variansi) + 1)
@@ -271,9 +219,6 @@ class PCA:
 
     def transform(self, X):
         return (np.array(X, dtype=float) - self.rata_rata_) @ self.komponen_
-
-    def fit_transform(self, X):
-        return self.fit(X).transform(X)
 
 
 if __name__ == "__main__":
@@ -293,7 +238,7 @@ if __name__ == "__main__":
         hasil_test = prep.transform(data_test)
 
         print(f"Kolom di-log: {prep.kolom_log_}")
-        print(f"Kolom dibuang (konstan/redundan/tidak relevan): {prep.kolom_dibuang_}")
+        print(f"Kolom dibuang (konstan/redundan): {prep.kolom_dibuang_}")
         print(f"Ukuran akhir: train {hasil_train.shape}, test {hasil_test.shape}")
 
         hasil_train.to_csv(os.path.join(folder, f"{dataset}_train_clean.csv"), index=False)
