@@ -27,7 +27,7 @@ SCRATCH = {
         ("KNN", "knn", "KNN", dict(_KNN, task="classification")),
         ("Naive Bayes", None, "NaiveBayesScratch", {"jumlah_bin": "sklearn:jumlah_bin", "alpha": 1}),
     ],
-    "regression": [  # alpha LinearRegression (Fredo) setara dengan alpha Ridge/Lasso sklearn
+    "regression": [
         ("Linear Regression", "linear_regression", "LinearRegression", dict(_GD)),
         ("Ridge (L2)", "linear_regression", "LinearRegression", dict(_GD, regularization="l2", alpha="sklearn:alpha")),
         ("Lasso (L1)", "linear_regression", "LinearRegression", dict(_GD, regularization="l1", alpha="sklearn:alpha")),
@@ -41,8 +41,6 @@ METRIC_LABELS = {"roc_auc": "ROC-AUC", "f1": "F1-score", "accuracy": "Accuracy",
 
 
 class NaiveBayesScratch:
-    """Adapter Diskretisasi + NaiveBayes (Sacha) berantarmuka NumPy."""
-
     def __init__(self, jumlah_bin=10, alpha=1):
         from diskretisasi import Diskretisasi
         from naive_bayes import NaiveBayes
@@ -64,7 +62,6 @@ class NaiveBayesScratch:
 
 
 def scratch_models(task, best_params):
-    """Model from scratch dengan hyperparameter dari tuning sklearn (CART + SCRATCH)."""
     from decision_tree import DecisionTree, DecisionTreeRegressor
     p = best_params["CART"]
     models = {"CART": (DecisionTree if task == CLASSIFICATION else DecisionTreeRegressor)(

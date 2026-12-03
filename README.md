@@ -37,8 +37,8 @@ Input: `data phising/phishing_train_clean.csv` (hasil `preprocessing.py` kelompo
 
 | NIM | Nama | Tugas |
 |-----|------|-------|
-| TODO | Almer | Decision Tree Learning |
-| TODO | Nic | Logistic Regression / KNN |
-| TODO | Sacha | Naive Bayes |
-| TODO | Fatin | Implementasi scikit-learn (3 algoritma) |
-| TODO | Fredo | Linear Regression |
+| 18224070 | Almer Zain Farisseno | Decision Tree Learning |
+| 18224098 | Nicholas Putra Halim | KNN |
+| 18224030 | Adham Sachadeva Purwadi | Naive Bayes |
+| 18224074 | Fatin Sajid Darwis | Implementasi scikit-learn (3 algoritma) |
+| 18224038 | Christian Wilfredo Pakpahan | Linear Regression |

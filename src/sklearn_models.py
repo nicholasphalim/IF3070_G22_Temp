@@ -25,7 +25,6 @@ METRICS = {CLASSIFICATION: ["accuracy", "precision", "recall", "f1", "roc_auc"],
 
 
 def detect_task(y):
-    """Klasifikasi bila target hanya berisi {0, 1}, selain itu regresi."""
     return CLASSIFICATION if set(pd.Series(y).dropna().unique().tolist()) <= {0, 1} else REGRESSION
 
 

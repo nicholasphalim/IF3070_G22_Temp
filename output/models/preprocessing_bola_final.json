@@ -233,15 +233,6 @@
     ]
   },
   "kolom_dibuang": [
-    "posisi_utama=Bek Kanan",
-    "posisi_utama=Bek Kiri",
-    "posisi_utama=Gelandang Kiri",
-    "posisi_utama=Penyerang Sayap Kiri",
-    "posisi_utama=Penyerang Tengah",
-    "kaki_dominan=Kiri",
-    "tipe_badan=Kekar (170-)",
-    "tipe_badan=Kurus (185+)",
-    "tipe_badan=Normal (170-)",
-    "tipe_badan=Normal (170-185)"
+    "kaki_dominan=Kiri"
   ]
 }

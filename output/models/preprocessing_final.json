@@ -377,10 +377,5 @@
     "anchor_aman": 38.86298326282648
   },
   "kategori": {},
-  "kolom_dibuang": [
-    "jumlah_bintang",
-    "jumlah_koma",
-    "domain_punycode",
-    "event_onmouseover"
-  ]
+  "kolom_dibuang": []
 }
