@@ -81,7 +81,7 @@ def scratch_dtl_models(best_params, cat_idx, task):
         print("[lewati] DTL from scratch: hanya untuk klasifikasi")
         return models
     try:
-        from decision_tree import DecisionTree
+        from src.decision_tree import DecisionTree
         p = best_params.get("CART", {})
         models["CART"] = DecisionTree(max_depth=p.get("clf__max_depth"),
                                       min_samples_leaf=p.get("clf__min_samples_leaf", 1),

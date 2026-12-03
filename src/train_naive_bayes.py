@@ -1,16 +1,3 @@
-"""Pelatihan Naive Bayes from scratch untuk klasifikasi phishing.
-
-Alur:
-1. Baca data phishing hasil preprocessing (*_selected.csv, kolom fitur terurut dari korelasi terbesar).
-2. Tuning jumlah fitur teratas (N) dan jumlah bin diskretisasi dengan 5-fold stratified CV (metrik ROC AUC,
-   sama dengan metrik Kaggle).
-3. Validasi hold-out 80/20 dengan parameter terbaik, dibandingkan dengan CategoricalNB scikit-learn.
-4. Latih ulang di seluruh data train, simpan model, lalu muat kembali untuk memastikan hasilnya sama.
-5. Grafik hubungan fitur-kelas: P(bin | kelas) untuk setiap fitur terpilih.
-
-Cara menjalankan (dari root repo):
-    python src/train_naive_bayes.py
-"""
 import json
 import os
 

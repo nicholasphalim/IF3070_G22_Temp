@@ -1,12 +1,3 @@
-"""Decision Tree (CART) dari nol menggunakan NumPy.
-
-DecisionTree: klasifikasi dengan impurity gini. DecisionTreeRegressor: regresi dengan
-pengurangan varians dan rata-rata target pada daun.
-
-Mendukung fitur numerik (split biner `x <= t`), fitur kategorikal (split biner
-`x == v`), nilai hilang (dikirim ke cabang dengan sampel terbanyak), class weight
-(klasifikasi), serta save/load ke JSON.
-"""
 import json
 
 import numpy as np

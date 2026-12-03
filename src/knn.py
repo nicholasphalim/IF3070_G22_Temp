@@ -1,10 +1,3 @@
-"""
-Implementasi K-Nearest Neighbors (KNN) from scratch untuk klasifikasi dan regresi, hanya memakai library numPy.
-Data yang masuk harus sudah dipreprocess (semuanya angka, tidak ada yang NaN, sudah di-scale).
-
-Referensi: Slide kuliah IF3070 "KNN - Naive Bayes" (2026)
-"""
-
 import json
 import numpy as np
 
