@@ -1,0 +1,16 @@
+{
+  "jumlah_fitur": 15,
+  "jumlah_bin": 50,
+  "scratch": {
+    "accuracy": 0.9146417445482866,
+    "precision": 0.9261146496815287,
+    "recall": 0.901985111662531,
+    "f1": 0.9138906348208674,
+    "roc_auc": 0.972335145979621
+  },
+  "sklearn_CategoricalNB": {
+    "accuracy": 0.9146417445482866,
+    "roc_auc": 0.972335145979621
+  },
+  "selisih_peluang_maks": 1.253443325577308e-06
+}
