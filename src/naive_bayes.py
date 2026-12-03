@@ -60,7 +60,8 @@ class NaiveBayes:
         return hasil
 
     # Peluang posterior P(vj|x) = skor(vj) / jumlah skor semua kelas (normalisasi teorema Bayes).
-    # Dihitung sebagai exp(log skor - log skor terbesar) supaya exp tidak underflow.
+    # Dihitung sebagai exp(log skor - log skor terbesar) supaya exp tidak underflow (trik log-sum-exp).
+    # Referensi: Murphy, K. P. (2012). Machine Learning: A Probabilistic Perspective. MIT Press, bagian 3.5.3.
     # Hasil: list baris, tiap baris berisi peluang kelas dengan urutan self.kelas_.
     def predict_proba(self, X):
         hasil = []
